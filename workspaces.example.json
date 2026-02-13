@@ -1,0 +1,15 @@
+{
+  "workspaces": [
+    {
+      "name": "voyage",
+      "team_id": "T_YOUR_TEAM_ID",
+      "token": "xoxb-your-bot-token"
+    },
+    {
+      "name": "indigo",
+      "team_id": "T_YOUR_TEAM_ID",
+      "token": "xoxb-your-bot-token"
+    }
+  ],
+  "default": "voyage"
+}
