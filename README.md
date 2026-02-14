@@ -1,13 +1,29 @@
-# slack-mcp
+# Slack MCP Server
 
-Slack MCP server for Claude Code — multi-workspace messaging, channels, and threads.
+A Slack [MCP server](https://modelcontextprotocol.io) for [Claude Code](https://docs.anthropic.com/en/docs/claude-code) that provides full messaging, channels, and threads across multiple Slack workspaces.
 
-## Setup
+## Features
 
-### 1. Create a Slack App
+- **12 tools**: list channels, read messages, send messages, threads, DMs, reactions, search, file upload
+- **Multi-workspace** support with simple aliases
+- **Bot token** authentication — no OAuth flow needed
+- **Interactive setup CLI** for workspace configuration
+- **Channel name resolution** — use `#general` or `general`, not just IDs
+
+## Quick Start
+
+### 1. Clone & Install
+
+```bash
+git clone https://github.com/coreyepstein/advanced-slack-mcp.git
+cd advanced-slack-mcp
+npm install
+```
+
+### 2. Create a Slack App
 
 1. Go to [api.slack.com/apps](https://api.slack.com/apps) → **Create New App** → **From scratch**
-2. Name it (e.g. "HQ Bot") and select your workspace
+2. Name it (e.g. "Claude Bot") and select your workspace
 3. Go to **OAuth & Permissions** → **Bot Token Scopes** and add:
 
    ```
@@ -29,9 +45,9 @@ Slack MCP server for Claude Code — multi-workspace messaging, channels, and th
    ```
 
 4. **Install to Workspace** → Copy the **Bot User OAuth Token** (`xoxb-...`)
-5. Repeat for each workspace (Voyage, Indigo, etc.)
+5. Repeat for each additional workspace
 
-### 2. Configure workspaces.json
+### 3. Configure Workspaces
 
 ```bash
 cp workspaces.example.json workspaces.json
@@ -43,30 +59,32 @@ Edit `workspaces.json` with your tokens:
 {
   "workspaces": [
     {
-      "name": "voyage",
+      "name": "my-company",
       "team_id": "T_YOUR_TEAM_ID",
       "token": "xoxb-your-bot-token"
     }
   ],
-  "default": "voyage"
+  "default": "my-company"
 }
 ```
 
 Or run the interactive setup:
 
 ```bash
-npx tsx src/auth.ts --setup
+npm run auth -- --setup
 ```
 
-### 3. Verify
+You can add as many workspaces as you want. Each needs a unique `name`.
+
+### 4. Verify
 
 ```bash
-npx tsx src/auth.ts --check
+npm run auth:check
 ```
 
-### 4. Add to MCP config
+### 5. Add to Claude Code
 
-In your project's `.mcp.json`:
+Add to your MCP config (project `.mcp.json` or `~/.claude.json`):
 
 ```json
 {
@@ -74,59 +92,75 @@ In your project's `.mcp.json`:
     "slack": {
       "type": "stdio",
       "command": "npx",
-      "args": ["tsx", "/path/to/slack-mcp/src/server.ts"]
+      "args": ["tsx", "/absolute/path/to/advanced-slack-mcp/src/server.ts"]
     }
   }
 }
 ```
 
-### 5. Invite the bot
+> **Important:** Use the absolute path to `src/server.ts`.
 
-In each Slack channel you want to use, invite the bot:
+### 6. Invite the Bot
+
+In each Slack channel you want to read/write, invite the bot:
+
 ```
-/invite @HQ Bot
+/invite @Claude Bot
 ```
 
-## Tools (12)
+## Tools
 
-### Channel Tools
-- **list_channels** — List channels in a workspace
-- **read_channel** — Read recent messages from a channel
-- **read_thread** — Read all messages in a thread
-- **get_channel_info** — Get channel details (topic, purpose, members)
+| Tool | Description |
+|------|-------------|
+| `list_channels` | List channels in a workspace |
+| `read_channel` | Read recent messages from a channel |
+| `read_thread` | Read all messages in a thread |
+| `get_channel_info` | Get channel details (topic, purpose, members) |
+| `send_message` | Send a message to a channel |
+| `reply_thread` | Reply in a thread |
+| `send_dm` | Send a direct message to a user |
+| `list_users` | List workspace members |
+| `find_user` | Find a user by name, email, or ID |
+| `add_reaction` | React to a message with an emoji |
+| `search_messages` | Search messages (requires user token) |
+| `upload_file` | Upload a file to a channel |
 
-### Message Tools
-- **send_message** — Send a message to a channel
-- **reply_thread** — Reply in a thread
-- **send_dm** — Send a direct message to a user
-
-### User Tools
-- **list_users** — List workspace members
-- **find_user** — Find a user by name, email, or ID
-
-### Utility Tools
-- **add_reaction** — React to a message with an emoji
-- **search_messages** — Search messages (requires user token)
-- **upload_file** — Upload a file to a channel
+All tools accept an optional `workspace` parameter (name or team ID). Defaults to the workspace set in `workspaces.json`.
 
 ## Multi-Workspace
 
-All tools accept an optional `workspace` parameter:
-
 ```
-send_message(channel: "crew", text: "hello", workspace: "voyage")
-send_message(channel: "general", text: "hello", workspace: "indigo")
+send_message(channel: "general", text: "hello", workspace: "my-company")
+send_message(channel: "team", text: "hello", workspace: "other-company")
 ```
 
-If not specified, uses the `default` workspace from `workspaces.json`.
+If `workspace` is omitted, uses the `default` from `workspaces.json`.
+
+## Troubleshooting
+
+| Error | Fix |
+|-------|-----|
+| `workspaces.json not found` | Copy `workspaces.example.json` to `workspaces.json` |
+| `invalid_auth` | Check your bot token — regenerate from Slack app settings |
+| `channel_not_found` | Invite the bot to the channel: `/invite @Claude Bot` |
+| `missing_scope` | Add the required scope in your Slack app's OAuth settings |
+| `not_allowed_token_type` | `search_messages` requires a user token (`xoxp-`), not bot token |
+| `not_in_channel` | Bot needs to be invited to the channel first |
 
 ## Architecture
 
-Mirrors the [gmail-mcp](https://github.com/coreyepstein/gmail-mcp) pattern:
-- `workspaces.json` — multi-workspace config (like `accounts.json` in gmail-mcp)
-- `src/config.ts` — workspace resolution
-- `src/slack/client.ts` — Slack Web API wrapper with client caching
-- `src/slack/types.ts` — shared types
-- `src/tools/*.ts` — one file per MCP tool
-- `src/server.ts` — MCP server entry point
-- `src/auth.ts` — setup and status check CLI
+```
+src/
+  server.ts           — MCP server entry point
+  config.ts           — workspace resolution
+  auth.ts             — setup and status check CLI
+  slack/
+    client.ts         — Slack Web API wrapper with client caching
+    types.ts          — shared types
+  tools/
+    *.ts              — one file per MCP tool (12 tools)
+```
+
+## License
+
+MIT
