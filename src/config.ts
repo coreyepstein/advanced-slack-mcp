@@ -37,7 +37,7 @@ let _config: Config | null = null;
  * Derive the env var prefix from a workspace name.
  * e.g. "voyage" → "VOYAGE", "my-team" → "MY_TEAM"
  */
-function envPrefix(name: string): string {
+export function envPrefix(name: string): string {
   return name.toUpperCase().replace(/[^A-Z0-9]/g, '_');
 }
 
