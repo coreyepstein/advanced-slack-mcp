@@ -1,5 +1,5 @@
 import { WebClient } from '@slack/web-api';
-import { type WorkspaceConfig, resolveWorkspace } from '../config.js';
+import { type WorkspaceConfig, resolveWorkspace, getEffectiveToken } from '../config.js';
 import type {
   ChannelInfo,
   MessageInfo,
@@ -10,21 +10,54 @@ import type {
 } from './types.js';
 
 // ---------------------------------------------------------------------------
-// Client cache: WebClient per workspace
+// Client cache: multiple WebClients per workspace, keyed by workspace:tokenPrefix
 // ---------------------------------------------------------------------------
 
 const CLIENT_CACHE = new Map<string, WebClient>();
 
-function getClient(workspace?: string | WorkspaceConfig): { client: WebClient; ws: WorkspaceConfig } {
+/** Set of cache keys that have already logged auth.test() identity */
+const IDENTITY_LOGGED = new Set<string>();
+
+/**
+ * Get (or create) a WebClient for the given workspace with token preference.
+ *
+ * Cache key = `{workspace}:{tokenPrefix}` where tokenPrefix is the first 4
+ * chars of the resolved token (e.g. "xoxp" or "xoxb"). This allows caching
+ * separate clients for bot and user tokens within the same workspace.
+ *
+ * On first creation of each client, calls auth.test() to log the identity.
+ */
+function getClient(
+  workspace?: string | WorkspaceConfig,
+  prefer: 'user' | 'bot' = 'bot',
+): { client: WebClient; ws: WorkspaceConfig } {
   const ws = typeof workspace === 'string' || workspace === undefined
     ? resolveWorkspace(workspace)
     : workspace;
 
-  const cached = CLIENT_CACHE.get(ws.name);
+  const token = getEffectiveToken(ws, prefer);
+  const tokenPrefix = token.slice(0, 4);
+  const cacheKey = `${ws.name}:${tokenPrefix}`;
+
+  const cached = CLIENT_CACHE.get(cacheKey);
   if (cached) return { client: cached, ws };
 
-  const client = new WebClient(ws.token);
-  CLIENT_CACHE.set(ws.name, client);
+  const client = new WebClient(token);
+  CLIENT_CACHE.set(cacheKey, client);
+
+  // Log identity on first client creation (fire-and-forget)
+  if (!IDENTITY_LOGGED.has(cacheKey)) {
+    IDENTITY_LOGGED.add(cacheKey);
+    client.auth.test().then(res => {
+      const tokenType = token.startsWith('xoxp-') ? 'user' : 'bot';
+      console.error(
+        `[slack-mcp] ${ws.name}: authenticated as "${res.user}" (${tokenType} token, team: ${res.team})`,
+      );
+    }).catch(err => {
+      console.error(`[slack-mcp] ${ws.name}: auth.test() failed for ${tokenPrefix} token:`, err?.message || err);
+    });
+  }
+
   return { client, ws };
 }
 
@@ -40,7 +73,7 @@ export async function listChannels(opts?: {
   include_private?: boolean;
   limit?: number;
 }): Promise<ChannelInfo[]> {
-  const { client } = getClient(opts?.workspace);
+  const { client } = getClient(opts?.workspace, 'user');
   const limit = opts?.limit ?? 200;
   const types = opts?.include_private
     ? 'public_channel,private_channel'
@@ -100,7 +133,7 @@ export async function readChannel(opts: {
   workspace?: string;
   limit?: number;
 }): Promise<MessageInfo[]> {
-  const { client } = getClient(opts.workspace);
+  const { client } = getClient(opts.workspace, 'user');
   const channelId = await resolveChannel(opts.channel, opts.workspace);
 
   const result = await client.conversations.history({
@@ -131,7 +164,7 @@ export async function readThread(opts: {
   workspace?: string;
   limit?: number;
 }): Promise<ThreadInfo> {
-  const { client } = getClient(opts.workspace);
+  const { client } = getClient(opts.workspace, 'user');
   const channelId = await resolveChannel(opts.channel, opts.workspace);
 
   const result = await client.conversations.replies({
@@ -171,7 +204,7 @@ export async function sendMessage(opts: {
   unfurl_links?: boolean;
   unfurl_media?: boolean;
 }): Promise<SendResult> {
-  const { client } = getClient(opts.workspace);
+  const { client } = getClient(opts.workspace, 'user');
   const channelId = await resolveChannel(opts.channel, opts.workspace);
 
   const result = await client.chat.postMessage({
@@ -222,7 +255,7 @@ export async function addReaction(opts: {
   emoji: string;
   workspace?: string;
 }): Promise<boolean> {
-  const { client } = getClient(opts.workspace);
+  const { client } = getClient(opts.workspace, 'user');
   const channelId = await resolveChannel(opts.channel, opts.workspace);
 
   const result = await client.reactions.add({
@@ -245,7 +278,7 @@ export async function listUsers(opts?: {
   workspace?: string;
   limit?: number;
 }): Promise<UserInfo[]> {
-  const { client } = getClient(opts?.workspace);
+  const { client } = getClient(opts?.workspace, 'user');
 
   const result = await client.users.list({
     limit: opts?.limit ?? 200,
@@ -298,7 +331,21 @@ export async function searchMessages(opts: {
   workspace?: string;
   count?: number;
 }): Promise<MessageInfo[]> {
-  const { client } = getClient(opts.workspace);
+  // search.messages hard-requires a user token (xoxp-) — bot tokens cannot search
+  const ws = typeof opts.workspace === 'string' || opts.workspace === undefined
+    ? resolveWorkspace(opts.workspace)
+    : opts.workspace;
+
+  if (!ws.userToken) {
+    throw new Error(
+      `search.messages requires a user token (xoxp-) for workspace "${ws.name}". ` +
+      'Bot tokens cannot use search:read. ' +
+      `Set SLACK_TOKEN_${ws.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_USER environment variable.`,
+    );
+  }
+
+  // Force user token — no fallback to bot
+  const { client } = getClient(ws, 'user');
 
   try {
     const result = await client.search.messages({
@@ -316,11 +363,11 @@ export async function searchMessages(opts: {
       thread_ts: msg.thread_ts,
     }));
   } catch (err: any) {
-    // search.messages requires xoxp token — provide helpful error
+    // Provide helpful error if scope is missing despite having a user token
     if (err?.data?.error === 'missing_scope' || err?.data?.error === 'not_allowed_token_type') {
       throw new Error(
-        'search.messages requires a user token (xoxp-), not a bot token. ' +
-        'Add a User Token OAuth scope (search:read) in your Slack app settings.'
+        'search.messages requires the search:read scope on your user token (xoxp-). ' +
+        'Add it in your Slack app\'s OAuth & Permissions settings.',
       );
     }
     throw err;
@@ -339,7 +386,7 @@ export async function sendDM(opts: {
   text: string;
   workspace?: string;
 }): Promise<SendResult> {
-  const { client } = getClient(opts.workspace);
+  const { client } = getClient(opts.workspace, 'user');
 
   // Resolve user to ID if needed
   let userId = opts.user;
@@ -380,7 +427,7 @@ export async function uploadFile(opts: {
   comment?: string;
   workspace?: string;
 }): Promise<FileUploadResult> {
-  const { client } = getClient(opts.workspace);
+  const { client } = getClient(opts.workspace, 'user');
   const channelId = await resolveChannel(opts.channel, opts.workspace);
 
   const fs = await import('fs');
@@ -413,7 +460,7 @@ export async function getChannelInfo(opts: {
   channel: string;
   workspace?: string;
 }): Promise<ChannelInfo> {
-  const { client } = getClient(opts.workspace);
+  const { client } = getClient(opts.workspace, 'user');
   const channelId = await resolveChannel(opts.channel, opts.workspace);
 
   const result = await client.conversations.info({
