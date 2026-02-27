@@ -53,20 +53,29 @@ npm install
 cp workspaces.example.json workspaces.json
 ```
 
-Edit `workspaces.json` with your tokens:
+Edit `workspaces.json` with your workspace names and team IDs (tokens are **not** stored here):
 
 ```json
 {
   "workspaces": [
     {
       "name": "my-company",
-      "team_id": "T_YOUR_TEAM_ID",
-      "token": "xoxb-your-bot-token"
+      "team_id": "T_YOUR_TEAM_ID"
     }
   ],
   "default": "my-company"
 }
 ```
+
+Then set your tokens via environment variables:
+
+```bash
+export SLACK_TOKEN_MY_COMPANY_BOT="xoxb-your-bot-token"
+# Optional: user token for search
+export SLACK_TOKEN_MY_COMPANY_USER="xoxp-your-user-token"
+```
+
+The env var naming convention is `SLACK_TOKEN_{NAME}_BOT` and `SLACK_TOKEN_{NAME}_USER`, where `{NAME}` is the workspace name uppercased with non-alphanumeric characters replaced by underscores.
 
 Or run the interactive setup:
 
@@ -92,13 +101,16 @@ Add to your MCP config (project `.mcp.json` or `~/.claude.json`):
     "slack": {
       "type": "stdio",
       "command": "npx",
-      "args": ["tsx", "/absolute/path/to/advanced-slack-mcp/src/server.ts"]
+      "args": ["tsx", "/absolute/path/to/slack-mcp/src/server.ts"],
+      "env": {
+        "SLACK_TOKEN_MY_COMPANY_BOT": "xoxb-your-bot-token"
+      }
     }
   }
 }
 ```
 
-> **Important:** Use the absolute path to `src/server.ts`.
+> **Important:** Use the absolute path to `src/server.ts`. Tokens are passed via `env` — never commit them to `workspaces.json`.
 
 ### 6. Invite the Bot
 
@@ -146,6 +158,12 @@ If `workspace` is omitted, uses the `default` from `workspaces.json`.
 | `missing_scope` | Add the required scope in your Slack app's OAuth settings |
 | `not_allowed_token_type` | `search_messages` requires a user token (`xoxp-`), not bot token |
 | `not_in_channel` | Bot needs to be invited to the channel first |
+
+## Security
+
+> **Token in git history:** An earlier version of this repo stored a Slack bot token directly in `workspaces.json`. That token has since been rotated, but it may still appear in the git commit history. If you forked or cloned this repo before the token was removed, the old token in your local history is **already invalidated** and poses no risk.
+>
+> **Best practice:** Always pass tokens via environment variables (see [Configure Workspaces](#3-configure-workspaces) above). Never commit tokens to `workspaces.json` or any other tracked file. The `.gitignore` excludes `workspaces.json` to prevent accidental commits.
 
 ## Architecture
 

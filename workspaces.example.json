@@ -1,15 +1,14 @@
 {
+  "_comment": "Tokens are resolved from environment variables, not stored here. Set SLACK_TOKEN_{NAME}_BOT and optionally SLACK_TOKEN_{NAME}_USER. See README for details.",
   "workspaces": [
     {
-      "name": "voyage",
-      "team_id": "T_YOUR_TEAM_ID",
-      "token": "xoxb-your-bot-token"
+      "name": "my-company",
+      "team_id": "T_YOUR_TEAM_ID"
     },
     {
-      "name": "indigo",
-      "team_id": "T_YOUR_TEAM_ID",
-      "token": "xoxb-your-bot-token"
+      "name": "other-company",
+      "team_id": "T_OTHER_TEAM_ID"
     }
   ],
-  "default": "voyage"
+  "default": "my-company"
 }
