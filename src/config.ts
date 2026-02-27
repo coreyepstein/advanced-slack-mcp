@@ -8,7 +8,22 @@ const PROJECT_ROOT = path.resolve(__dirname, '..');
 export interface WorkspaceConfig {
   name: string;
   team_id: string;
-  token: string;
+  /** @deprecated Use botToken/userToken via env vars instead. Kept for backward compat. */
+  token?: string;
+  botToken?: string;
+  userToken?: string;
+}
+
+interface RawWorkspaceConfig {
+  name: string;
+  team_id: string;
+  /** @deprecated Inline token for backward compat. Use env vars instead. */
+  token?: string;
+}
+
+interface RawConfig {
+  workspaces: RawWorkspaceConfig[];
+  default: string;
 }
 
 interface Config {
@@ -17,6 +32,41 @@ interface Config {
 }
 
 let _config: Config | null = null;
+
+/**
+ * Derive the env var prefix from a workspace name.
+ * e.g. "voyage" → "VOYAGE", "my-team" → "MY_TEAM"
+ */
+function envPrefix(name: string): string {
+  return name.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+}
+
+/**
+ * Resolve tokens for a workspace from env vars, falling back to inline token.
+ *
+ * Env var convention:
+ *   SLACK_TOKEN_{NAME_UPPER}_BOT  → botToken
+ *   SLACK_TOKEN_{NAME_UPPER}_USER → userToken
+ *
+ * If neither env var is set, the legacy inline `token` field is mapped to botToken.
+ */
+function resolveTokens(raw: RawWorkspaceConfig): WorkspaceConfig {
+  const prefix = envPrefix(raw.name);
+  const envBot = process.env[`SLACK_TOKEN_${prefix}_BOT`];
+  const envUser = process.env[`SLACK_TOKEN_${prefix}_USER`];
+
+  const botToken = envBot || raw.token || undefined;
+  const userToken = envUser || undefined;
+
+  return {
+    name: raw.name,
+    team_id: raw.team_id,
+    // Backward compat: token mirrors botToken so existing ws.token callers still work
+    token: botToken,
+    botToken,
+    userToken,
+  };
+}
 
 function loadConfig(): Config {
   if (_config) return _config;
@@ -28,8 +78,14 @@ function loadConfig(): Config {
     );
   }
 
-  _config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-  return _config!;
+  const raw: RawConfig = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+
+  _config = {
+    workspaces: raw.workspaces.map(resolveTokens),
+    default: raw.default,
+  };
+
+  return _config;
 }
 
 export function getWorkspaces(): WorkspaceConfig[] {
@@ -67,5 +123,28 @@ export function resolveWorkspace(input?: string): WorkspaceConfig {
 
   throw new Error(
     `Unknown workspace: "${input}". Valid workspaces: ${config.workspaces.map(w => w.name).join(', ')}`
+  );
+}
+
+/**
+ * Return the best available token for a workspace.
+ *
+ * @param ws      - Resolved workspace config
+ * @param prefer  - Which token type to prefer ('user' or 'bot')
+ * @returns The selected token string
+ * @throws If no token of any type is available
+ */
+export function getEffectiveToken(ws: WorkspaceConfig, prefer: 'user' | 'bot' = 'bot'): string {
+  if (prefer === 'user') {
+    const token = ws.userToken || ws.botToken;
+    if (token) return token;
+  } else {
+    const token = ws.botToken || ws.userToken;
+    if (token) return token;
+  }
+
+  throw new Error(
+    `No token available for workspace "${ws.name}". ` +
+    `Set SLACK_TOKEN_${envPrefix(ws.name)}_BOT and/or SLACK_TOKEN_${envPrefix(ws.name)}_USER environment variables.`
   );
 }
