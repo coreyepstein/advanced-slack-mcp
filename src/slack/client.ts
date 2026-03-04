@@ -99,6 +99,9 @@ export async function listChannels(opts?: {
 
 /**
  * Resolve a channel name (e.g. "#crew" or "crew") to a channel ID.
+ *
+ * Falls back to search-based resolution when conversations.list cannot find the
+ * channel (e.g. private channels when the token lacks groups:read scope).
  */
 export async function resolveChannel(
   channelInput: string,
@@ -112,13 +115,32 @@ export async function resolveChannel(
 
   const channels = await listChannels({ workspace, include_private: true });
   const match = channels.find(ch => ch.name === name);
+  if (match) return match.id;
 
-  if (!match) {
-    const available = channels.map(ch => `#${ch.name}`).slice(0, 20).join(', ');
-    throw new Error(`Channel "${channelInput}" not found. Available: ${available}`);
+  // Fallback: search for a message in the channel to discover its ID.
+  // This works when the user token has search:read but not groups:read.
+  const ws = typeof workspace === 'string' || workspace === undefined
+    ? resolveWorkspace(workspace)
+    : workspace as WorkspaceConfig;
+
+  if (ws.userToken) {
+    try {
+      const searchClient = new WebClient(ws.userToken);
+      const searchResult = await searchClient.search.messages({
+        query: `in:#${name}`,
+        count: 1,
+      });
+      const firstMatch = (searchResult.messages as any)?.matches?.[0];
+      if (firstMatch?.channel?.id) {
+        return firstMatch.channel.id;
+      }
+    } catch {
+      // search failed, fall through to error
+    }
   }
 
-  return match.id;
+  const available = channels.map(ch => `#${ch.name}`).slice(0, 20).join(', ');
+  throw new Error(`Channel "${channelInput}" not found. Available: ${available}`);
 }
 
 // ---------------------------------------------------------------------------
